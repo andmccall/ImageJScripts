@@ -1,60 +1,89 @@
-startTime = java.time.LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
-println("Script started at: " + startTime);
+startTime = getTime();
 
-/**
- * Script that converts DICOM image sequence stacks and saves them as TIFF stacks
- * Uses File > Import > Image Sequence to function to open DICOMs
- * 
- * @input A directory containing directories of DICOM sequences stacks
- * 
- * @output Automatically saved TIFF files to provided output folder
+/* This macro generates kymographs from regular radial lines originating from the center of the image, 
+ *  allowing the user to then specify a line on the kymograph image to add the length
+ *  of that line to a table.   
+ *  
+ *  Important: Hit 'space' after setting the line to add its length to the table.
  * 
  * @author Andrew McCall
  */
 
-import ij.plugin.FolderOpener;
-import ij.ImagePlus;
+#@ String(value="Select images to analyze", visibility="MESSAGE") msg
+#@ File[] (label="Select images", style="files") inputFiles
+#@ File (label="Table output directory", style="directory", persist=true) outputDir
 
-import net.imagej.Dataset;
-import net.imagej.axis.Axes;
-import io.scif.config.SCIFIOConfig;
+Table.create("Marginal Gap Thicknesses");
 
-#@ String (visibility = MESSAGE, value="Set directory in field below.", required=false) msg
-#@ File (label="Select directory of DICOM directories", style = "directory") dicomDirectory
-#@ File (label="Select save location", style="directory") outputDir
-#@ CommandService commandService
-#@ ConvertService converter
-#@ DatasetIOService dios
+shuffle(inputFiles);
 
-File[] folderList = dicomDirectory.listFiles();
+offset = 45;
+angle = 6;
 
-config = new SCIFIOConfig();
-config.writerSetFailIfOverwriting(false);
-
-for (int i = 0; i < folderList.length; ++i) {
-	if(!folderList[i].isDirectory()){
-		continue;
-	}
-	println("Opening DICOM folder: " + folderList[i].getPath());
-	ImagePlus imp = FolderOpener.open(folderList[i].getPath(), "");
-	Dataset currentDS = converter.convert(imp, net.imagej.Dataset.class);
-		
-	currentDS.numDimensions().times { dim -> 
-	    def axisType = currentDS.axis(dim).type()
-	    
-	    // If the axis is marked as TIME (Frames), change it to Z (Slices)
-	    if (axisType == Axes.TIME) {
-	        currentDS.axis(dim).setType(Axes.Z)
-	        println "Dimension " + dim + " successfully changed from TIME to Z."
-	        currentDS.axis(dim).setScale(currentDS.axis(Axes.X).getScale());
-	    }
-	}
+for (j = 0; j < inputFiles.length; j++) {
+	open(inputFiles[j]);
+	title = getTitle();
 	
-	dios.save(currentDS, outputDir.getPath() + File.separator + currentDS.getName() + ".tif", config);
+	rename("current Image");
+
+	getDimensions(width, height, channels, slices, frames);
+	
+	if(width > height){
+		longestDim = width;
+	}
+	else{
+		longestDim = height;
+	}	
+	
+	longestDim += longestDim%2;
+	run("Canvas Size...", "width="+longestDim+" height="+longestDim+" position=Center zero");
+	
+	halfDim = (longestDim-1)/2;
+	setTool("line");
+	run("Set Measurements...", "mean redirect=None decimal=3");
+	
+	for (i = offset; i < 360 + offset; i += angle) {
+		makeLine(halfDim, halfDim, findX(halfDim, i), findY(halfDim, i));
+		run("Multi Kymograph", "linewidth=1");
+		setLocation(10, 10, 1500, 1000);
+		setMinAndMax(31921, 46717);
+		while (!isKeyDown("space")) {
+		    wait(10);
+		}		
+		//getSelectionCoordinates(xpoints, ypoints);
+		Table.set(title, Math.round((i-offset)/angle), getValue("Length"));
+		Table.update;
+		close();
+		selectImage("current Image");
+	}
+
+	close("current Image");
+	Table.save(outputDir + File.separator + "MarginalGapMeasurements.csv");
 }
 
-println("Finished!");
-stopTime= java.time.LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
-println("Script started at " + startTime);
-println("Script finished at " + stopTime);
-println("Total runtime (hours): " + (java.time.temporal.ChronoUnit.MINUTES.between(startTime, stopTime)/60.0));
+
+
+function findX(distance, angle){
+	return (distance * cos(Math.toRadians(angle))) + distance;
+}
+
+function findY(distance, angle){
+	return (distance * sin(Math.toRadians(angle))) + distance;
+}
+
+stopTime = getTime();
+setBatchMode(true);
+print("All finshed, total time taken (hours): " + ((stopTime-startTime)/3600000.0));
+setBatchMode(false);
+
+function shuffle(array) {
+    n = array.length;
+    while (n > 1) { 
+        k = round(random*n); // Generates a random integer where 0 <= k < n
+        n--;
+        temp = array[n];
+        array[n] = array[k];
+        array[k] = temp;
+    }
+}
+
